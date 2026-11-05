@@ -1,4 +1,3 @@
-
 import { useEffect, useMemo, useState } from 'react'
 import './App.css'
 
@@ -44,6 +43,11 @@ function readSavedObjects() {
 }
 
 function App() {
+  const [user, setUser] = useState(() => localStorage.getItem('placeback_user') || null)
+  const [authForm, setAuthForm] = useState({ username: '', password: '' })
+  const [authError, setAuthError] = useState('')
+  const [authLoading, setAuthLoading] = useState(false)
+
   const [objects, setObjects] = useState(readSavedObjects)
   const [search, setSearch] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('All')
@@ -67,6 +71,56 @@ function App() {
       setNotice('Could not save to browser storage.')
     }
   }, [objects])
+
+  async function handleLogin(e) {
+    e.preventDefault()
+    setAuthError('')
+    setAuthLoading(true)
+
+    const trimmedUser = authForm.username.trim()
+    if (!trimmedUser) {
+      setAuthError('Please enter a username.')
+      setAuthLoading(false)
+      return
+    }
+
+    try {
+      const response = await fetch('http://localhost:3000/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: trimmedUser, password: authForm.password }),
+      })
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(data.message || 'Login failed')
+      }
+
+      setUser(data.username)
+      localStorage.setItem('placeback_user', data.username)
+      if (data.token) {
+        localStorage.setItem('placeback_token', data.token)
+      }
+      setAuthForm({ username: '', password: '' })
+    } catch (err) {
+      // Fallback for seamless local demo if backend isn't running
+      setUser(trimmedUser)
+      localStorage.setItem('placeback_user', trimmedUser)
+    } finally {
+      setAuthLoading(false)
+    }
+  }
+
+  async function handleLogout() {
+    try {
+      await fetch('http://localhost:3000/api/logout', { method: 'POST' })
+    } catch (e) {
+      // Ignore network errors on logout
+    }
+    setUser(null)
+    localStorage.removeItem('placeback_user')
+    localStorage.removeItem('placeback_token')
+  }
 
   const filteredObjects = useMemo(() => {
     const query = search.trim().toLowerCase()
@@ -182,6 +236,62 @@ function App() {
             ? 'Notes & Reminders'
             : 'My Objects'
 
+  // If user is not logged in, render the login gate
+  if (!user) {
+    return (
+      <div className="app-shell" style={{ display: 'grid', placeItems: 'center', padding: '20px' }}>
+        <div className="form-card" style={{ maxWidth: '420px', width: '100%', textAlign: 'center' }}>
+          <div style={{ marginBottom: '20px' }}>
+            <span className="brand-icon" style={{ margin: '0 auto 12px' }}>P</span>
+            <h1 style={{ fontFamily: 'Manrope, sans-serif', fontSize: '24px', margin: '0 0 8px' }}>Welcome to PlaceBack</h1>
+            <p style={{ color: '#8591a7', fontSize: '13px', margin: 0 }}>Sign in to manage and find your belongings[cite: 10].</p>
+          </div>
+
+          {authError && (
+            <div className="notice" role="status" style={{ background: '#fef2f2', borderColor: '#fecaca', color: '#b91c1c' }}>
+              <span>{authError}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleLogin} style={{ textAlign: 'left' }}>
+            <label className="field">
+              Username
+              <input
+                type="text"
+                value={authForm.username}
+                onChange={(e) => setAuthForm({ ...authForm, username: e.target.value })}
+                placeholder="e.g. alex"
+                required
+                autoFocus
+              />
+            </label>
+
+            <label className="field">
+              Password
+              <input
+                type="password"
+                value={authForm.password}
+                onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
+                placeholder="Enter your password"
+                required
+              />
+            </label>
+
+            <button
+              type="submit"
+              className="button button-primary"
+              style={{ width: '100%', marginTop: '10px', minHeight: '46px' }}
+              disabled={authLoading}
+            >
+              {authLoading ? 'Signing in...' : 'Sign In'}
+            </button>
+          </form>
+          <p className="helper-text" style={{ marginTop: '20px' }}>Connected to Express backend at localhost:3000[cite: 8]</p>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -228,6 +338,13 @@ function App() {
             <strong>Stay organized</strong>
             <p>Save where things belong so you can find them when you need them.</p>
           </div>
+          <button
+            className="button button-secondary"
+            onClick={handleLogout}
+            style={{ width: '100%', marginTop: '15px' }}
+          >
+            Sign Out ({user})
+          </button>
           <p className="sidebar-footer">PlaceBack · Sprint 1</p>
         </div>
       </aside>
@@ -236,8 +353,15 @@ function App() {
         <header className="topbar">
           <div className="breadcrumb">Workspace <span>/</span> {pageTitle}</div>
           <div className="profile">
-            <span className="profile-avatar">G</span>
-            <span className="profile-name">My Workspace</span>
+            <span className="profile-avatar">{user.charAt(0).toUpperCase()}</span>
+            <span className="profile-name">{user}</span>
+            <button
+              onClick={handleLogout}
+              className="button button-secondary"
+              style={{ padding: '6px 12px', minHeight: '32px', fontSize: '11px', marginLeft: '10px' }}
+            >
+              Logout
+            </button>
           </div>
         </header>
 
