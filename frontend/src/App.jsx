@@ -1,47 +1,10 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import './App.css'
-
-const starterObjects = [
-  {
-    id: 1,
-    name: 'Nintendo Switch',
-    location: 'Bedroom closet',
-    notes: 'Put here so I remember where I stored it.',
-    category: 'Electronics',
-    emoji: '🎮',
-    updatedAt: 'Recently added',
-  },
-  {
-    id: 2,
-    name: 'Spare Keys',
-    location: 'Desk drawer',
-    notes: 'Backup keys for the house.',
-    category: 'Household',
-    emoji: '🔑',
-    updatedAt: 'Recently added',
-  },
-  {
-    id: 3,
-    name: 'PS5 Controller',
-    location: 'TV stand',
-    notes: "Kept here when I'm not using it.",
-    category: 'Electronics',
-    emoji: '🕹️',
-    updatedAt: 'Recently added',
-  },
-]
+import { readSavedObjects, writeSavedObjects } from './utils/storage.js'
+import { getPageTitle, showHome } from './utils/navigation.js'
 
 const categories = ['Electronics', 'Household', 'Documents', 'Clothing', 'Other']
-
-function readSavedObjects() {
-  try {
-    const saved = localStorage.getItem('placeback-objects')
-    return saved ? JSON.parse(saved) : starterObjects
-  } catch {
-    return starterObjects
-  }
-}
 
 function App() {
   const [objects, setObjects] = useState(readSavedObjects)
@@ -61,10 +24,8 @@ function App() {
   })
 
   useEffect(() => {
-    try {
-      localStorage.setItem('placeback-objects', JSON.stringify(objects))
-    } catch {
-      setNotice('Could not save to browser storage.')
+  if (!writeSavedObjects(objects)) {
+    setNotice('Could not save to browser storage.')
     }
   }, [objects])
 
@@ -165,27 +126,16 @@ function App() {
     setNotice('Object deleted.')
   }
 
-  function showHome() {
-    setView('home')
-    setSelectedObject(null)
-    setEditingId(null)
+  function handleShowHome() {
+    showHome(setView, setSelectedObject, setEditingId)
   }
 
-  const pageTitle =
-    view === 'form'
-      ? editingId !== null ? 'Edit Object' : 'Add Object'
-      : view === 'details'
-        ? 'Object Details'
-        : view === 'locations'
-          ? 'My Locations'
-          : view === 'reminders'
-            ? 'Notes & Reminders'
-            : 'My Objects'
+  const pageTitle = getPageTitle(view, editingId)
 
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <button className="brand" onClick={showHome} aria-label="PlaceBack home">
+        <button className="brand" onClick={handleShowHome} aria-label="PlaceBack home">
           <span className="brand-icon">P</span>
           <span>
             <strong>PlaceBack</strong>
@@ -198,7 +148,7 @@ function App() {
         <nav className="main-nav">
           <button
             className={`nav-item ${view === 'home' ? 'active' : ''}`}
-            onClick={showHome}
+            onClick={handleShowHome}
           >
             <span>⌂</span> Dashboard
           </button>
@@ -259,7 +209,7 @@ function App() {
                     Keep track of what it is and exactly where you put it.
                   </p>
                 </div>
-                <button className="button button-secondary" onClick={showHome}>
+                <button className="button button-secondary" onClick={handleShowHome}>
                   ← Back to objects
                 </button>
               </div>
@@ -331,7 +281,7 @@ function App() {
                 </label>
 
                 <div className="form-actions">
-                  <button type="button" className="button button-secondary" onClick={showHome}>
+                  <button type="button" className="button button-secondary" onClick={handleShowHome}>
                     Cancel
                   </button>
                   <button type="submit" className="button button-primary">
@@ -348,7 +298,7 @@ function App() {
                   <h1>{selectedObject.name}</h1>
                   <p className="page-subtitle">Here are the details for your saved object.</p>
                 </div>
-                <button className="button button-secondary" onClick={showHome}>← Back</button>
+                <button className="button button-secondary" onClick={handleShowHome}>← Back</button>
               </div>
               <section className="detail-card">
                 <div className="detail-illustration">{selectedObject.emoji || '📦'}</div>
