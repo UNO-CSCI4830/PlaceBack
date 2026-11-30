@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import './App.css'
 import { readSavedObjects, writeSavedObjects } from './utils/storage.js'
 import { getPageTitle, showHome } from './utils/navigation.js'
+import { filterObjects, getUniqueLocations } from './utils/searchManagement.js'
 
 const categories = ['Electronics', 'Household', 'Documents', 'Clothing', 'Other']
 
@@ -29,23 +30,10 @@ function App() {
     }
   }, [objects])
 
-  const filteredObjects = useMemo(() => {
-    const query = search.trim().toLowerCase()
-
-    return objects.filter((item) => {
-      const matchesSearch = [
-        item.name,
-        item.location,
-        item.notes,
-        item.category,
-      ].some((value) => (value || '').toLowerCase().includes(query))
-
-      const matchesCategory =
-        categoryFilter === 'All' || item.category === categoryFilter
-
-      return matchesSearch && matchesCategory
-    })
-  }, [objects, search, categoryFilter])
+  const filteredObjects = useMemo(
+  () => filterObjects(objects, search, categoryFilter),
+  [objects, search, categoryFilter]
+)
 
   function openAddForm() {
     setEditingId(null)
@@ -329,7 +317,7 @@ function App() {
                 </div>
               </div>
               <section className="location-grid">
-                {[...new Set(objects.map((item) => item.location.trim()).filter(Boolean))].map((location) => (
+                {getUniqueLocations(objects).map((location) => (
                   <button
                     className="location-card"
                     key={location}
