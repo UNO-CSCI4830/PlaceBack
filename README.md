@@ -170,14 +170,60 @@ http://localhost:3000
 - GitHub repository set up
 - Initial project structure established
 
+## Reminder Feature
+
+PlaceBack reminders are persisted in `backend/data/placeback.sqlite`. Reminders remain associated with a saved object and are validated in the backend.
+
+### Run the reminder feature
+
+Terminal 1:
+
+```bash
+cd backend
+node server.js
+```
+
+Terminal 2:
+
+```bash
+cd frontend
+npm run dev
+```
+
+Open `http://localhost:5173`, choose **Set Reminder** on an object, and select a future date and time. Open **Reminders** in the sidebar to edit, complete, mark as read, or delete reminders.
+
+Browser notifications are requested on the first pointer interaction. This is browser-required behavior. In-app notifications continue to poll every 15 seconds while the application is open.
+
+### API
+
+- `GET /api/objects`
+- `POST /api/objects`
+- `GET /api/reminders`
+- `POST /api/reminders`
+- `PATCH /api/reminders/:id`
+- `DELETE /api/reminders/:id`
+- `POST /api/reminders/:id/read`
+- `POST /api/reminders/read-all`
+- `GET /api/reminders/unread/count`
+
+### Tests
+
+```bash
+cd backend
+node --test server.test.js
+```
+
+The tests cover creating, editing, completing, deleting, past-date rejection, unknown objects, and duplicate triggering behavior.
+
+### Notifications while PlaceBack is closed
+
+Frontend timers cannot notify users after the browser or website closes. For notifications outside an open session, this project needs a persistent backend scheduler (for example, cron/Agenda/Bull), push notification subscriptions (Web Push or Firebase), and HTTPS. Push delivery should be deduplicated with `triggered_at` and subscription records. Email/SMS delivery would additionally require an email or SMS provider and user opt-in settings.
+
 ## Planned Features
 
-- PostgreSQL database
-- Saving and retrieving objects
-- Object search
+- PostgreSQL migration
 - Image uploads
 - User authentication
-- Reminders
 - Editing and deleting objects
 - Additional UI improvements
 
