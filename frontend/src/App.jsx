@@ -2,6 +2,12 @@ import { useEffect, useMemo, useState } from 'react'
 import './App.css'
 import { readSavedObjects, writeSavedObjects } from './utils/storage.js'
 import { getPageTitle, showHome } from './utils/navigation.js'
+import {
+  saveReminder as saveReminderUtil,
+  deleteReminder as deleteReminderUtil,
+  completeReminder as completeReminderUtil,
+  markReminderRead as markReminderReadUtil,
+} from './reminderUtils.js'
 
 const categories = ['Electronics', 'Household', 'Documents', 'Clothing', 'Other']
 
@@ -241,91 +247,47 @@ function App() {
   }
 
   async function saveReminder(event) {
-    event.preventDefault()
-    if (!reminderForm.dueAt) {
-      setError('Choose a reminder date and time.')
-      return
-    }
-
-    const dueDate = new Date(reminderForm.dueAt)
-    if (dueDate.getTime() <= Date.now()) {
-      setError('Reminder time must be in the future.')
-      return
-    }
-
-    try {
-      if (editingReminder) {
-        await api(`/api/reminders/${editingReminder.id}`, {
-          method: 'PATCH',
-          body: JSON.stringify({
-            due_at: dueDate.toISOString(),
-            message: reminderForm.message,
-            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-          }),
-        })
-        setNotice('Reminder updated.')
-      } else {
-        await api('/api/reminders', {
-          method: 'POST',
-          body: JSON.stringify({
-            object_id: reminderTarget.id,
-            due_at: dueDate.toISOString(),
-            message: reminderForm.message,
-            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-          }),
-        })
-        setNotice('Reminder created successfully.')
-      }
-      setReminderTarget(null)
-      setEditingReminder(null)
-      setError('')
-      await loadReminders()
-    } catch (err) {
-      setError(err.message)
-    }
+    return saveReminderUtil({
+      event,
+      reminderForm,
+      editingReminder,
+      reminderTarget,
+      api,
+      setReminderTarget,
+      setEditingReminder,
+      setNotice,
+      setError,
+      loadReminders,
+    })
   }
 
   async function deleteReminder(reminder) {
-    if (!window.confirm('Cancel and delete this reminder?')) return
-    try {
-      await api(`/api/reminders/${reminder.id}`, { method: 'DELETE' })
-      setNotice('Reminder deleted.')
-      await loadReminders()
-    } catch (err) {
-      setError(err.message)
-    }
+    return deleteReminderUtil({
+      reminder,
+      api,
+      setNotice,
+      setError,
+      loadReminders,
+    })
   }
 
   async function completeReminder(reminder) {
-    try {
-      await api(`/api/reminders/${reminder.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ completed: true, is_read: true }),
-      })
-      setNotice('Reminder marked as completed.')
-      await loadReminders()
-    } catch (err) {
-      setError(err.message)
-    }
+    return completeReminderUtil({
+      reminder,
+      api,
+      setNotice,
+      setError,
+      loadReminders,
+    })
   }
 
   async function markReminderRead(reminder) {
-    if (reminder.is_read) return
-    try {
-      await api(`/api/reminders/${reminder.id}/read`, { method: 'POST' })
-      await loadReminders()
-    } catch (err) {
-      setError(err.message)
-    }
-  }
-
-  async function readAllReminders() {
-    try {
-      await api('/api/reminders/read-all', { method: 'POST' })
-      await loadReminders()
-    } catch (err) {
-      setError(err.message)
-    }
+    return markReminderReadUtil({
+      reminder,
+      api,
+      setError,
+      loadReminders,
+    })
   }
 
   const handleShowHome = () => {
