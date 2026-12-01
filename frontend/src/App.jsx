@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import './App.css'
 import { readSavedObjects, writeSavedObjects } from './utils/storage.js'
 import { getPageTitle, showHome } from './utils/navigation.js'
+import { getUniqueLocations, countObjectsAtLocation, getObjectsWithNotes, hasNoNotes } from './utils/locationsAndNotes.js'
 
 const categories = ['Electronics', 'Household', 'Documents', 'Clothing', 'Other']
 
@@ -329,7 +330,7 @@ function App() {
                 </div>
               </div>
               <section className="location-grid">
-                {[...new Set(objects.map((item) => item.location.trim()).filter(Boolean))].map((location) => (
+                {getUniqueLocations(objects).map((location) => (
                   <button
                     className="location-card"
                     key={location}
@@ -341,7 +342,7 @@ function App() {
                   >
                     <span className="location-icon">📍</span>
                     <strong>{location}</strong>
-                    <span>{objects.filter((item) => item.location.trim() === location).length} saved object(s)</span>
+                    <span>{countObjectsAtLocation(objects,location)} saved object(s)</span>
                   </button>
                 ))}
                 {objects.length === 0 && <p className="empty-state">Add an object to start building your locations.</p>}
@@ -358,7 +359,7 @@ function App() {
                 <button className="button button-primary" onClick={openAddForm}>＋ Add Object</button>
               </div>
               <div className="notes-list">
-                {objects.filter((item) => item.notes.trim()).map((item) => (
+                {getObjectsWithNotes(objects).map((item) => (
                   <button
                     className="note-row"
                     key={item.id}
@@ -375,7 +376,7 @@ function App() {
                     <span className="note-location">📍 {item.location}</span>
                   </button>
                 ))}
-                {objects.every((item) => !item.notes.trim()) && (
+                {hasNoNotes(objects) && (
                   <p className="empty-state">No notes yet. Add an object with a note to see it here.</p>
                 )}
               </div>
