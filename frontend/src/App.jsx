@@ -1,10 +1,29 @@
-
 import { useEffect, useMemo, useState } from 'react'
 import './App.css'
 import { readSavedObjects, writeSavedObjects } from './utils/storage.js'
 import { getPageTitle, showHome } from './utils/navigation.js'
+import {
+  saveReminder as saveReminderUtil,
+  deleteReminder as deleteReminderUtil,
+  completeReminder as completeReminderUtil,
+  markReminderRead as markReminderReadUtil,
+} from './reminderUtils.js'
 
 const categories = ['Electronics', 'Household', 'Documents', 'Clothing', 'Other']
+
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000'
+
+function formatDate(dateString) {
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(new Date(dateString))
+}
+
+function toLocalInputValue(date) {
+  const offset = date.getTimezoneOffset() * 60 * 1000
+  return new Date(date.getTime() - offset).toISOString().slice(0, 16)
+}
 
 function App() {
   const [objects, setObjects] = useState(readSavedObjects)
@@ -14,6 +33,14 @@ function App() {
   const [editingId, setEditingId] = useState(null)
   const [selectedObject, setSelectedObject] = useState(null)
   const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
+  const [reminders, setReminders] = useState([])
+  const [reminderTarget, setReminderTarget] = useState(null)
+  const [editingReminder, setEditingReminder] = useState(null)
+  const [reminderForm, setReminderForm] = useState({
+    dueAt: toLocalInputValue(new Date(Date.now() + 60 * 60 * 1000)),
+    message: '',
+  })
 
   const [form, setForm] = useState({
     name: '',
@@ -24,10 +51,85 @@ function App() {
   })
 
   useEffect(() => {
-  if (!writeSavedObjects(objects)) {
-    setNotice('Could not save to browser storage.')
+    if (!writeSavedObjects(objects)) {
+      setNotice('Could not save to browser storage.')
     }
   }, [objects])
+
+  async function api(path, options = {}) {
+    const response = await fetch(`${API_URL}${path}`, {
+      ...options,
+      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    })
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}))
+      throw new Error(body.error || 'Something went wrong.')
+    }
+    if (response.status === 204) return null
+    return response.json()
+  }
+
+  async function loadReminders() {
+    try {
+      const reminderRows = await api('/api/reminders')
+      setReminders(reminderRows)
+      setError('')
+    } catch (err) {
+      setError(`Could not connect to the reminder service: ${err.message}`)
+    }
+  }
+
+  useEffect(() => {
+    loadReminders()
+    const timer = window.setInterval(loadReminders, 15000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  useEffect(() => {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return
+
+    const notifiedKey = 'placeback-notified-reminders'
+    let notified = JSON.parse(localStorage.getItem(notifiedKey) || '[]')
+
+    reminders.forEach((reminder) => {
+      if (
+        reminder.triggered_at &&
+        !reminder.completed &&
+        !reminder.is_read &&
+        !notified.includes(reminder.id)
+      ) {
+        new Notification(reminder.object?.name ? `Reminder: ${reminder.object.name}` : 'PlaceBack reminder', {
+          body: reminder.message || `Time to check ${reminder.object?.location || 'your saved object'}.`,
+        })
+        notified = [...notified, reminder.id]
+      }
+    })
+
+    localStorage.setItem(notifiedKey, JSON.stringify(notified))
+  }, [reminders])
+
+  useEffect(() => {
+    if (!('Notification' in window) || Notification.permission !== 'default') return
+
+    const askPermission = () => {
+      Notification.requestPermission().catch(() => {})
+      window.removeEventListener('pointerdown', askPermission)
+    }
+    window.addEventListener('pointerdown', askPermission, { once: true })
+    return () => window.removeEventListener('pointerdown', askPermission)
+  }, [])
+
+  const unreadCount = reminders.filter((reminder) =>
+    reminder.triggered_at && !reminder.completed && !reminder.is_read
+  ).length
+
+  const upcomingReminders = reminders
+    .filter((reminder) => !reminder.completed && new Date(reminder.due_at).getTime() >= Date.now())
+    .sort((a, b) => new Date(a.due_at) - new Date(b.due_at))
+
+  const pastReminders = reminders
+    .filter((reminder) => reminder.completed || new Date(reminder.due_at).getTime() < Date.now())
+    .sort((a, b) => new Date(b.due_at) - new Date(a.due_at))
 
   const filteredObjects = useMemo(() => {
     const query = search.trim().toLowerCase()
@@ -126,7 +228,69 @@ function App() {
     setNotice('Object deleted.')
   }
 
-  function handleShowHome() {
+  function openReminder(object) {
+    setEditingReminder(null)
+    setReminderTarget(object)
+    setReminderForm({
+      dueAt: toLocalInputValue(new Date(Date.now() + 60 * 60 * 1000)),
+      message: '',
+    })
+  }
+
+  function openReminderEditor(reminder) {
+    setEditingReminder(reminder)
+    setReminderTarget(reminder.object)
+    setReminderForm({
+      dueAt: toLocalInputValue(new Date(reminder.due_at)),
+      message: reminder.message || '',
+    })
+  }
+
+  async function saveReminder(event) {
+    return saveReminderUtil({
+      event,
+      reminderForm,
+      editingReminder,
+      reminderTarget,
+      api,
+      setReminderTarget,
+      setEditingReminder,
+      setNotice,
+      setError,
+      loadReminders,
+    })
+  }
+
+  async function deleteReminder(reminder) {
+    return deleteReminderUtil({
+      reminder,
+      api,
+      setNotice,
+      setError,
+      loadReminders,
+    })
+  }
+
+  async function completeReminder(reminder) {
+    return completeReminderUtil({
+      reminder,
+      api,
+      setNotice,
+      setError,
+      loadReminders,
+    })
+  }
+
+  async function markReminderRead(reminder) {
+    return markReminderReadUtil({
+      reminder,
+      api,
+      setError,
+      loadReminders,
+    })
+  }
+
+  const handleShowHome = () => {
     showHome(setView, setSelectedObject, setEditingId)
   }
 
@@ -169,6 +333,7 @@ function App() {
             }}
           >
             <span>▤</span> Notes & Reminders
+            {unreadCount > 0 && <b className="nav-badge">{unreadCount}</b>}
           </button>
         </nav>
 
@@ -196,6 +361,13 @@ function App() {
             <div className="notice" role="status">
               <span>{notice}</span>
               <button onClick={() => setNotice('')} aria-label="Dismiss message">×</button>
+            </div>
+          )}
+
+          {error && (
+            <div className="notice notice-error" role="alert">
+              <span>{error}</span>
+              <button onClick={() => setError('')} aria-label="Dismiss error">×</button>
             </div>
           )}
 
@@ -348,15 +520,48 @@ function App() {
               </section>
             </>
           ) : view === 'reminders' ? (
-            <>
+            <> 
               <div className="page-heading">
                 <div>
                   <p className="eyebrow">DON'T FORGET</p>
                   <h1>Notes & Reminders</h1>
-                  <p className="page-subtitle">Review the notes you've saved with your belongings.</p>
+                  <p className="page-subtitle">Review scheduled reminders and notes saved with your belongings.</p>
                 </div>
-                <button className="button button-primary" onClick={openAddForm}>＋ Add Object</button>
+                {unreadCount > 0 && (
+                  <button className="button button-secondary" onClick={readAllReminders}>Mark all read ({unreadCount})</button>
+                )}
               </div>
+
+              <section className="reminder-section">
+                <h2>Upcoming <span>{upcomingReminders.length}</span></h2>
+                {upcomingReminders.length ? upcomingReminders.map((reminder) => (
+                  <ReminderRow
+                    key={reminder.id}
+                    reminder={reminder}
+                    upcoming
+                    onEdit={openReminderEditor}
+                    onDelete={deleteReminder}
+                    onComplete={completeReminder}
+                    onRead={markReminderRead}
+                  />
+                )) : (
+                  <div className="empty-state"><span>◷</span><h3>No upcoming reminders</h3><p>Use Set Reminder on any saved object.</p></div>
+                )}
+              </section>
+
+              <section className="reminder-section">
+                <h2>Past & completed <span>{pastReminders.length}</span></h2>
+                {pastReminders.length ? pastReminders.map((reminder) => (
+                  <ReminderRow
+                    key={reminder.id}
+                    reminder={reminder}
+                    onDelete={deleteReminder}
+                    onRead={markReminderRead}
+                  />
+                )) : <div className="empty-state"><span>✓</span><h3>No past reminders</h3></div>}
+              </section>
+
+              <section className="section-heading"><div><h2>Saved notes</h2><p>Notes attached to your objects.</p></div></section>
               <div className="notes-list">
                 {objects.filter((item) => item.notes.trim()).map((item) => (
                   <button
@@ -379,7 +584,6 @@ function App() {
                   <p className="empty-state">No notes yet. Add an object with a note to see it here.</p>
                 )}
               </div>
-              <p className="helper-text">These are saved notes, not scheduled notifications yet.</p>
             </>
           ) : (
             <>
@@ -462,7 +666,10 @@ function App() {
                         <p className="object-notes">{item.notes || 'No notes added.'}</p>
                         <div className="object-card-footer">
                           <span className="saved-label"><span>●</span> Saved in PlaceBack</span>
-                          <button className="edit-link" onClick={() => openEditForm(item)}>Edit</button>
+                          <span className="object-actions">
+                            <button className="edit-link" onClick={() => openReminder(item)}>Set Reminder</button>
+                            <button className="edit-link" onClick={() => openEditForm(item)}>Edit</button>
+                          </span>
                         </div>
                       </div>
                     </article>
@@ -487,7 +694,78 @@ function App() {
           <footer className="page-footer">PlaceBack · A little more organized, every day.</footer>
         </main>
       </div>
+
+      {reminderTarget && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setReminderTarget(null)
+          }}
+        >
+          <form className="reminder-modal" onSubmit={saveReminder}>
+            <div className="modal-heading">
+              <div>
+                <p className="eyebrow">{editingReminder ? 'EDIT REMINDER' : 'NEW REMINDER'}</p>
+                <h2>{editingReminder ? 'Update reminder' : `Remind me about ${reminderTarget.name}`}</h2>
+              </div>
+              <button type="button" className="modal-close" onClick={() => setReminderTarget(null)} aria-label="Close reminder form">×</button>
+            </div>
+            <label className="field">
+              Date and time
+              <input
+                type="datetime-local"
+                value={reminderForm.dueAt}
+                min={toLocalInputValue(new Date())}
+                onChange={(event) => setReminderForm({ ...reminderForm, dueAt: event.target.value })}
+                required
+              />
+            </label>
+            <label className="field">
+              Optional message
+              <textarea
+                rows="3"
+                value={reminderForm.message}
+                onChange={(event) => setReminderForm({ ...reminderForm, message: event.target.value })}
+                placeholder="What would you like to remember?"
+              />
+            </label>
+            <div className="form-actions">
+              <button type="button" className="button button-secondary" onClick={() => setReminderTarget(null)}>Cancel</button>
+              <button type="submit" className="button button-primary">{editingReminder ? 'Save Changes' : 'Create Reminder'}</button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
+  )
+}
+
+function ReminderRow({ reminder, upcoming = false, onEdit, onDelete, onComplete, onRead }) {
+  const unread = reminder.triggered_at && !reminder.completed && !reminder.is_read
+
+  return (
+    <article className={`reminder-row ${unread ? 'reminder-unread' : ''}`} onClick={() => unread && onRead(reminder)}>
+      <div className="reminder-icon">{reminder.completed ? '✓' : reminder.object?.emoji || '◷'}</div>
+      <div className="reminder-details">
+        <div className="reminder-title">
+          <strong>{reminder.object?.name || 'Saved object'}</strong>
+          {unread && <span className="unread-pill">Unread</span>}
+          {reminder.completed && <span className="completed-pill">Completed</span>}
+        </div>
+        <p>{reminder.message || 'Check the saved object.'}</p>
+        <time>{formatDate(reminder.due_at)}</time>
+      </div>
+      <div className="reminder-actions">
+        {upcoming && !reminder.completed && (
+          <>
+            <button className="edit-link" onClick={(event) => { event.stopPropagation(); onEdit(reminder) }}>Edit</button>
+            <button className="edit-link complete-link" onClick={(event) => { event.stopPropagation(); onComplete(reminder) }}>Complete</button>
+          </>
+        )}
+        <button className="edit-link delete-link" onClick={(event) => { event.stopPropagation(); onDelete(reminder) }}>Delete</button>
+      </div>
+    </article>
   )
 }
 
