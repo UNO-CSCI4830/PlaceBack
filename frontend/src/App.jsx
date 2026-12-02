@@ -8,6 +8,13 @@ import {
   completeReminder as completeReminderUtil,
   markReminderRead as markReminderReadUtil,
 } from './reminderUtils.js'
+import {
+  normalizeSearchQuery,
+  matchesSearch,
+  matchesCategory,
+  validateObject,
+} from './utils/validationSearch.js'
+
 
 const categories = ['Electronics', 'Household', 'Documents', 'Clothing', 'Other']
 
