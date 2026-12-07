@@ -1,6 +1,7 @@
 const express = require("express");
 const path = require("path");
 const fs = require("fs");
+const crypto = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
 
 const app = express();
@@ -32,7 +33,19 @@ db.exec("PRAGMA foreign_keys = ON;");
 db.exec(`
   CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY,
-    name TEXT NOT NULL
+    name TEXT NOT NULL,
+    email TEXT,
+    password_hash TEXT,
+    password_salt TEXT,
+    created_at TEXT
+  );
+  CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY NOT NULL,
+  user_id INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  FOREIGN KEY (user_id)
+    REFERENCES users(id) ON DELETE CASCADE
   );
   CREATE TABLE IF NOT EXISTS objects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -60,6 +73,35 @@ db.exec(`
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     FOREIGN KEY (object_id) REFERENCES objects(id) ON DELETE CASCADE
   );
+`);
+
+// Add authentication columns to existing databases.
+const userColumns = db.prepare("PRAGMA table_info(users)").all();
+const existingColumns = new Set(userColumns.map(column => column.name));
+
+const authColumns = {
+  email: "TEXT",
+  password_hash: "TEXT",
+  password_salt: "TEXT",
+  created_at: "TEXT"
+};
+
+for (const [column, type] of Object.entries(authColumns)) {
+  if (!existingColumns.has(column)) {
+    db.exec(`ALTER TABLE users ADD COLUMN ${column} ${type}`);
+  }
+}
+
+// Prevent duplicate email addresses and improve session lookups.
+db.exec(`
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email
+    ON users(email COLLATE NOCASE);
+
+  CREATE INDEX IF NOT EXISTS idx_sessions_user_id
+    ON sessions(user_id);
+
+  CREATE INDEX IF NOT EXISTS idx_sessions_expires_at
+    ON sessions(expires_at);
 `);
 
 const insertUser = db.prepare("INSERT OR IGNORE INTO users (id, name) VALUES (?, ?)");
