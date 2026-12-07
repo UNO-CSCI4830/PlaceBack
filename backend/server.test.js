@@ -1,6 +1,10 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+
+process.env.NODE_ENV = "test";
+
 const { app, db } = require("./server");
+
 
 let server;
 let baseUrl;

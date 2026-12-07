@@ -16,9 +16,18 @@ app.use((req, res, next) => {
   next();
 });
 
+
 const dataDir = path.join(__dirname, "data");
-fs.mkdirSync(dataDir, { recursive: true });
-const db = new DatabaseSync(path.join(dataDir, "placeback.sqlite"));
+const isTest = process.env.NODE_ENV === "test";
+
+if (!isTest) {
+  fs.mkdirSync(dataDir, { recursive: true });
+}
+
+const db = new DatabaseSync(
+  isTest ? ":memory:" : path.join(dataDir, "placeback.sqlite")
+);
+
 db.exec("PRAGMA foreign_keys = ON;");
 db.exec(`
   CREATE TABLE IF NOT EXISTS users (
