@@ -285,6 +285,90 @@ app.post("/api/objects", (req, res) => {
   res.status(201).json(object);
 });
 
+// Update an object belonging to the authenticated user.
+app.patch("/api/objects/:id", (req, res) => {
+  const userId = req.user.id;
+  const id = Number(req.params.id);
+
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    return res.status(400).json({
+      error: "Invalid object ID."
+    });
+  }
+
+  const existing = getObject(id, userId);
+
+  if (!existing) {
+    return res.status(404).json({
+      error: "Saved object not found."
+    });
+  }
+
+  const {
+    name = existing.name,
+    location = existing.location,
+    notes = existing.notes ?? "",
+    category = existing.category ?? "General",
+    emoji = existing.emoji ?? "📦"
+  } = req.body || {};
+
+  if (
+    typeof name !== "string" ||
+    typeof location !== "string" ||
+    typeof notes !== "string" ||
+    typeof category !== "string" ||
+    typeof emoji !== "string" ||
+    !name.trim() ||
+    !location.trim()
+  ) {
+    return res.status(400).json({
+      error: "Valid object name and location are required."
+    });
+  }
+
+  db.prepare(`
+    UPDATE objects
+    SET name = ?, location = ?, notes = ?,
+        category = ?, emoji = ?
+    WHERE id = ? AND user_id = ?
+  `).run(
+    name.trim(),
+    location.trim(),
+    notes.trim(),
+    category.trim(),
+    emoji,
+    id,
+    userId
+  );
+
+  return res.json(getObject(id, userId));
+});
+
+// Delete an object belonging to the authenticated user.
+app.delete("/api/objects/:id", (req, res) => {
+  const userId = req.user.id;
+  const id = Number(req.params.id);
+
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    return res.status(400).json({
+      error: "Invalid object ID."
+    });
+  }
+
+  const result = db.prepare(`
+    DELETE FROM objects
+    WHERE id = ? AND user_id = ?
+  `).run(id, userId);
+
+  if (result.changes === 0) {
+    return res.status(404).json({
+      error: "Saved object not found."
+    });
+  }
+
+  return res.status(204).send();
+});
+
 app.get("/api/reminders", (req, res) => {
   const userId = req.user.id;
 

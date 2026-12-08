@@ -414,6 +414,284 @@ test("restrict bulk read operations to the authenticated account", async () => {
   assert.equal(b.body.count, 0);
 });
 
+test("allow users to update their own objects", async () => {
+  const object = await createObject(userA, "Editable object");
+
+  const { response, body } = await request(
+    `/api/objects/${object.id}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({
+        name: "Updated object",
+        location: "Bedroom"
+      })
+    },
+    userA.cookie
+  );
+
+  assert.equal(response.status, 200);
+  assert.equal(body.name, "Updated object");
+  assert.equal(body.location, "Bedroom");
+  assert.equal(body.user_id, userA.id);
+
+  const stored = db.prepare(
+    "SELECT * FROM objects WHERE id = ?"
+  ).get(object.id);
+
+  assert.equal(stored.name, "Updated object");
+  assert.equal(stored.location, "Bedroom");
+});
+
+test("preserve omitted fields during partial object updates", async () => {
+  const object = await createObject(userA, "Partial update object");
+
+  const { response, body } = await request(
+    `/api/objects/${object.id}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({
+        location: "Garage"
+      })
+    },
+    userA.cookie
+  );
+
+  assert.equal(response.status, 200);
+  assert.equal(body.location, "Garage");
+  assert.equal(body.name, object.name);
+  assert.equal(body.notes, object.notes);
+  assert.equal(body.category, object.category);
+  assert.equal(body.emoji, object.emoji);
+  assert.equal(body.created_at, object.created_at);
+});
+
+test("reject invalid object updates", async () => {
+  const object = await createObject(userA, "Validation object");
+
+  for (const update of [
+    { name: "" },
+    { location: "   " },
+    { name: 123 },
+    { notes: null },
+    { category: [] },
+    { emoji: {} }
+  ]) {
+    const { response } = await request(
+      `/api/objects/${object.id}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(update)
+      },
+      userA.cookie
+    );
+
+    assert.equal(response.status, 400);
+  }
+
+  const stored = db.prepare(
+    "SELECT * FROM objects WHERE id = ?"
+  ).get(object.id);
+
+  assert.equal(stored.name, object.name);
+  assert.equal(stored.location, object.location);
+  assert.equal(stored.notes, object.notes);
+});
+
+test("reject unauthenticated object updates", async () => {
+  const { response } = await request(
+    `/api/objects/${objectA.id}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({
+        name: "Unauthorized update"
+      })
+    }
+  );
+
+  assert.equal(response.status, 401);
+});
+
+test("reject updates to another user's object", async () => {
+  const { response } = await request(
+    `/api/objects/${objectA.id}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({
+        name: "Unauthorized update"
+      })
+    },
+    userB.cookie
+  );
+
+  assert.equal(response.status, 404);
+
+  const stored = db.prepare(
+    "SELECT * FROM objects WHERE id = ?"
+  ).get(objectA.id);
+
+  assert.equal(stored.name, objectA.name);
+});
+
+test("ignore client-supplied ownership changes during updates", async () => {
+  const object = await createObject(userA, "Ownership update object");
+
+  const { response, body } = await request(
+    `/api/objects/${object.id}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({
+        name: "Updated ownership object",
+        user_id: userB.id
+      })
+    },
+    userA.cookie
+  );
+
+  assert.equal(response.status, 200);
+  assert.equal(body.name, "Updated ownership object");
+  assert.equal(body.user_id, userA.id);
+
+  const stored = db.prepare(
+    "SELECT user_id FROM objects WHERE id = ?"
+  ).get(object.id);
+
+  assert.equal(stored.user_id, userA.id);
+});
+
+test("allow users to delete their own objects", async () => {
+  const object = await createObject(userA, "Deletable object");
+
+  const { response } = await request(
+    `/api/objects/${object.id}`,
+    { method: "DELETE" },
+    userA.cookie
+  );
+
+  assert.equal(response.status, 204);
+
+  const stored = db.prepare(
+    "SELECT * FROM objects WHERE id = ?"
+  ).get(object.id);
+
+  assert.equal(stored, undefined);
+
+  const objects = await request(
+    "/api/objects",
+    {},
+    userA.cookie
+  );
+
+  assert.equal(objects.response.status, 200);
+  assert.ok(!objects.body.some(item => item.id === object.id));
+});
+
+test("reject unauthenticated object deletion", async () => {
+  const { response } = await request(
+    `/api/objects/${objectA.id}`,
+    { method: "DELETE" }
+  );
+
+  assert.equal(response.status, 401);
+
+  const stored = db.prepare(
+    "SELECT id FROM objects WHERE id = ?"
+  ).get(objectA.id);
+
+  assert.ok(stored);
+});
+
+test("reject deletion of another user's object", async () => {
+  const { response } = await request(
+    `/api/objects/${objectA.id}`,
+    { method: "DELETE" },
+    userB.cookie
+  );
+
+  assert.equal(response.status, 404);
+
+  const stored = db.prepare(
+    "SELECT id FROM objects WHERE id = ?"
+  ).get(objectA.id);
+
+  assert.ok(stored);
+});
+
+test("delete associated reminders when an object is deleted", async () => {
+  const object = await createObject(userA, "Cascade deletion object");
+  const reminder = await createReminder(userA, object);
+
+  const { response } = await request(
+    `/api/objects/${object.id}`,
+    { method: "DELETE" },
+    userA.cookie
+  );
+
+  assert.equal(response.status, 204);
+
+  const storedObject = db.prepare(
+    "SELECT id FROM objects WHERE id = ?"
+  ).get(object.id);
+
+  const storedReminder = db.prepare(
+    "SELECT id FROM reminders WHERE id = ?"
+  ).get(reminder.id);
+
+  assert.equal(storedObject, undefined);
+  assert.equal(storedReminder, undefined);
+});
+
+test("preserve unrelated records during object deletion", async () => {
+  const object = await createObject(userA, "Temporary object");
+  await createReminder(userA, object);
+
+  const { response } = await request(
+    `/api/objects/${object.id}`,
+    { method: "DELETE" },
+    userA.cookie
+  );
+
+  assert.equal(response.status, 204);
+
+  for (const id of [objectA.id, objectB.id]) {
+    const stored = db.prepare(
+      "SELECT id FROM objects WHERE id = ?"
+    ).get(id);
+
+    assert.ok(stored);
+  }
+
+  for (const id of [reminderA.id, reminderB.id]) {
+    const stored = db.prepare(
+      "SELECT id FROM reminders WHERE id = ?"
+    ).get(id);
+
+    assert.ok(stored);
+  }
+});
+
+test("reject invalid object IDs", async () => {
+  for (const id of ["invalid", "0", "-1", "1.5", "9007199254740992"]) {
+    const updated = await request(
+      `/api/objects/${id}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ name: "Invalid update" })
+      },
+      userA.cookie
+    );
+
+    assert.equal(updated.response.status, 400);
+
+    const deleted = await request(
+      `/api/objects/${id}`,
+      { method: "DELETE" },
+      userA.cookie
+    );
+
+    assert.equal(deleted.response.status, 400);
+  }
+});
+
 test("reject protected requests after logout", async () => {
   const logout = await request(
     "/api/logout",
