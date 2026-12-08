@@ -4,10 +4,11 @@ const fs = require("fs");
 const crypto = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
 const { createAuthRouter } = require("./authRoutes");
+const { createRequireAuth } = require("./authMiddleware");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const USER_ID = 1;
+const LEGACY_USER_ID = 1;
 
 const ALLOWED_ORIGINS = new Set(
   (
@@ -166,21 +167,27 @@ db.exec(`
 `);
 
 const insertUser = db.prepare("INSERT OR IGNORE INTO users (id, name) VALUES (?, ?)");
-insertUser.run(USER_ID, "PlaceBack User");
+insertUser.run(LEGACY_USER_ID, "PlaceBack User");
 
-const objectCount = db.prepare("SELECT COUNT(*) AS count FROM objects WHERE user_id = ?").get(USER_ID);
+const objectCount = db.prepare("SELECT COUNT(*) AS count FROM objects WHERE user_id = ?").get(LEGACY_USER_ID);
 if (objectCount.count === 0) {
   const seed = db.prepare(`INSERT INTO objects
     (user_id, name, location, notes, category, emoji, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?)`);
   const now = new Date().toISOString();
-  seed.run(USER_ID, "Nintendo Switch", "Bedroom closet", "Put here so I remember where I stored it.", "Electronics", "🎮", now);
-  seed.run(USER_ID, "Spare Keys", "Desk drawer", "Backup keys for the house.", "Keys", "🔑", now);
-  seed.run(USER_ID, "PS5 Controller", "TV stand", "Kept here when I'm not using it.", "Electronics", "🎮", now);
+  seed.run(LEGACY_USER_ID, "Nintendo Switch", "Bedroom closet", "Put here so I remember where I stored it.", "Electronics", "🎮", now);
+  seed.run(LEGACY_USER_ID, "Spare Keys", "Desk drawer", "Backup keys for the house.", "Keys", "🔑", now);
+  seed.run(LEGACY_USER_ID, "PS5 Controller", "TV stand", "Kept here when I'm not using it.", "Electronics", "🎮", now);
 }
 
 // Register authentication endpoints.
 app.use("/api", createAuthRouter(db));
+
+// Require authentication for object and reminder endpoints.
+const requireAuth = createRequireAuth(db);
+
+app.use("/api/objects", requireAuth);
+app.use("/api/reminders", requireAuth);
 
 function parseReminderDate(value) {
   if (!value) return null;
@@ -188,72 +195,171 @@ function parseReminderDate(value) {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-function markDueReminders() {
+
+function markDueReminders(userId) {
   const now = new Date().toISOString();
+
   db.prepare(`UPDATE reminders
-    SET triggered_at = ?, is_read = CASE WHEN is_read = 0 THEN 0 ELSE is_read END
-    WHERE completed = 0 AND triggered_at IS NULL AND due_at <= ?`)
-    .run(now, now);
+    SET triggered_at = ?,
+        is_read = CASE WHEN is_read = 0 THEN 0 ELSE is_read END
+    WHERE user_id = ?
+      AND completed = 0
+      AND triggered_at IS NULL
+      AND due_at <= ?`)
+    .run(now, userId, now);
 }
 
-function getObject(objectId) {
-  return db.prepare("SELECT * FROM objects WHERE id = ? AND user_id = ?").get(objectId, USER_ID);
+function getObject(objectId, userId) {
+  return db.prepare(`
+    SELECT * FROM objects
+    WHERE id = ? AND user_id = ?
+  `).get(objectId, userId);
 }
 
-function reminderRow(row) {
+function reminderRow(row, userId) {
   if (!row) return null;
-  const object = getObject(row.object_id);
-  return { ...row, completed: Boolean(row.completed), is_read: Boolean(row.is_read), object };
+
+  const object = getObject(row.object_id, userId);
+
+  return {
+    ...row,
+    completed: Boolean(row.completed),
+    is_read: Boolean(row.is_read),
+    object
+  };
 }
 
 app.get("/api/objects", (req, res) => {
-  const rows = db.prepare("SELECT * FROM objects WHERE user_id = ? ORDER BY id DESC").all(USER_ID);
+  const rows = db.prepare(`
+    SELECT * FROM objects
+    WHERE user_id = ?
+    ORDER BY id DESC
+  `).all(req.user.id);
+
   res.json(rows);
 });
 
 app.post("/api/objects", (req, res) => {
-  const { name, location, notes = "", category = "General", emoji = "📦" } = req.body;
-  if (!String(name || "").trim() || !String(location || "").trim()) {
-    return res.status(400).json({ error: "Object name and location are required." });
+  const {
+    name,
+    location,
+    notes = "",
+    category = "General",
+    emoji = "📦"
+  } = req.body || {};
+
+  if (
+    typeof name !== "string" ||
+    typeof location !== "string" ||
+    typeof notes !== "string" ||
+    typeof category !== "string" ||
+    typeof emoji !== "string" ||
+    !name.trim() ||
+    !location.trim()
+  ) {
+    return res.status(400).json({
+      error: "Valid object name and location are required."
+    });
   }
   const now = new Date().toISOString();
-  const result = db.prepare(`INSERT INTO objects
-    (user_id, name, location, notes, category, emoji, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)`).run(USER_ID, name.trim(), location.trim(), notes.trim(), category.trim(), emoji, now);
-  res.status(201).json(db.prepare("SELECT * FROM objects WHERE id = ?").get(Number(result.lastInsertRowid)));
+
+  const result = db.prepare(`
+    INSERT INTO objects
+      (user_id, name, location, notes, category, emoji, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    req.user.id,
+    name.trim(),
+    location.trim(),
+    notes.trim(),
+    category.trim(),
+    emoji,
+    now
+  );
+
+  const object = getObject(
+    Number(result.lastInsertRowid),
+    req.user.id
+  );
+
+  res.status(201).json(object);
 });
 
 app.get("/api/reminders", (req, res) => {
-  markDueReminders();
-  const rows = db.prepare(`SELECT * FROM reminders
-    WHERE user_id = ? ORDER BY due_at ASC`).all(USER_ID);
-  res.json(rows.map(reminderRow));
+  const userId = req.user.id;
+
+  markDueReminders(userId);
+
+  const rows = db.prepare(`
+    SELECT * FROM reminders
+    WHERE user_id = ?
+    ORDER BY due_at ASC
+  `).all(userId);
+
+  res.json(rows.map(row => reminderRow(row, userId)));
 });
 
 app.post("/api/reminders", (req, res) => {
-  const { object_id, due_at, message = "", timezone = "" } = req.body;
-  const object = getObject(Number(object_id));
-  if (!object) return res.status(404).json({ error: "Saved object not found." });
+  const userId = req.user.id;
+
+  const {
+    object_id,
+    due_at,
+    message = "",
+    timezone = ""
+  } = req.body || {};
+
+  const object = getObject(Number(object_id), userId);
+
+  if (!object) {
+    return res.status(404).json({
+      error: "Saved object not found."
+    });
+  }
 
   const dueDate = parseReminderDate(due_at);
-  if (!dueDate) return res.status(400).json({ error: "Choose a valid date and time." });
+
+  if (!dueDate) {
+    return res.status(400).json({
+      error: "Choose a valid date and time."
+    });
+  }
+
   if (dueDate.getTime() <= Date.now()) {
-    return res.status(400).json({ error: "Reminder time must be in the future." });
+    return res.status(400).json({
+      error: "Reminder time must be in the future."
+    });
   }
 
   const now = new Date().toISOString();
-  const result = db.prepare(`INSERT INTO reminders
-    (user_id, object_id, message, due_at, timezone, completed, triggered_at, is_read, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, 0, NULL, 0, ?, ?)`).run(
-      USER_ID, object.id, String(message).trim(), dueDate.toISOString(), String(timezone).slice(0, 100), now, now
-    );
-  const row = db.prepare("SELECT * FROM reminders WHERE id = ?").get(Number(result.lastInsertRowid));
-  res.status(201).json(reminderRow(row));
+
+  const result = db.prepare(`
+    INSERT INTO reminders
+      (user_id, object_id, message, due_at, timezone,
+       completed, triggered_at, is_read, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, 0, NULL, 0, ?, ?)
+  `).run(
+    userId,
+    object.id,
+    String(message).trim(),
+    dueDate.toISOString(),
+    String(timezone).slice(0, 100),
+    now,
+    now
+  );
+
+  const row = db.prepare(`
+    SELECT * FROM reminders
+    WHERE id = ? AND user_id = ?
+  `).get(Number(result.lastInsertRowid), userId);
+
+  res.status(201).json(reminderRow(row, userId));
 });
 
 app.patch("/api/reminders/:id", (req, res) => {
+  const userId = req.user.id;
   const id = Number(req.params.id);
-  const existing = db.prepare("SELECT * FROM reminders WHERE id = ? AND user_id = ?").get(id, USER_ID);
+  const existing = db.prepare("SELECT * FROM reminders WHERE id = ? AND user_id = ?").get(id, userId);
   if (!existing) return res.status(404).json({ error: "Reminder not found." });
 
   const allowed = Object.prototype.hasOwnProperty;
@@ -280,34 +386,79 @@ app.patch("/api/reminders/:id", (req, res) => {
   const now = new Date().toISOString();
   db.prepare(`UPDATE reminders SET message = ?, due_at = ?, timezone = ?, completed = ?,
     is_read = ?, triggered_at = ?, updated_at = ? WHERE id = ? AND user_id = ?`)
-    .run(message, dueAt, timezone, completed, isRead, triggeredAt, now, id, USER_ID);
-  const row = db.prepare("SELECT * FROM reminders WHERE id = ?").get(id);
-  res.json(reminderRow(row));
+    .run(message, dueAt, timezone, completed, isRead, triggeredAt, now, id, userId);
+  const row = db.prepare(`
+  SELECT * FROM reminders
+  WHERE id = ? AND user_id = ?
+`).get(id, userId);
+
+res.json(reminderRow(row, userId));
 });
 
 app.delete("/api/reminders/:id", (req, res) => {
-  const result = db.prepare("DELETE FROM reminders WHERE id = ? AND user_id = ?").run(Number(req.params.id), USER_ID);
-  if (result.changes === 0) return res.status(404).json({ error: "Reminder not found." });
+  const result = db.prepare(`
+    DELETE FROM reminders
+    WHERE id = ? AND user_id = ?
+  `).run(Number(req.params.id), req.user.id);
+
+  if (result.changes === 0) {
+    return res.status(404).json({
+      error: "Reminder not found."
+    });
+  }
+
   res.status(204).send();
 });
 
 app.get("/api/reminders/unread/count", (req, res) => {
-  markDueReminders();
-  const row = db.prepare(`SELECT COUNT(*) AS count FROM reminders
-    WHERE user_id = ? AND is_read = 0 AND triggered_at IS NOT NULL AND completed = 0`).get(USER_ID);
+  const userId = req.user.id;
+
+  markDueReminders(userId);
+
+  const row = db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM reminders
+    WHERE user_id = ?
+      AND is_read = 0
+      AND triggered_at IS NOT NULL
+      AND completed = 0
+  `).get(userId);
+
   res.json({ count: row.count });
 });
 
 app.post("/api/reminders/:id/read", (req, res) => {
-  db.prepare("UPDATE reminders SET is_read = 1, updated_at = ? WHERE id = ? AND user_id = ?")
-    .run(new Date().toISOString(), Number(req.params.id), USER_ID);
-  res.json({ ok: true });
+  const result = db.prepare(`
+    UPDATE reminders
+    SET is_read = 1, updated_at = ?
+    WHERE id = ? AND user_id = ?
+  `).run(
+    new Date().toISOString(),
+    Number(req.params.id),
+    req.user.id
+  );
+
+  if (result.changes === 0) {
+    return res.status(404).json({
+      error: "Reminder not found."
+    });
+  }
+
+  res.status(204).send();
 });
 
 app.post("/api/reminders/read-all", (req, res) => {
-  db.prepare("UPDATE reminders SET is_read = 1, updated_at = ? WHERE user_id = ? AND triggered_at IS NOT NULL")
-    .run(new Date().toISOString(), USER_ID);
-  res.json({ ok: true });
+  db.prepare(`
+    UPDATE reminders
+    SET is_read = 1, updated_at = ?
+    WHERE user_id = ?
+      AND triggered_at IS NOT NULL
+  `).run(
+    new Date().toISOString(),
+    req.user.id
+  );
+
+  res.status(204).send();
 });
 
 app.get("/api/health", (req, res) => res.json({ ok: true }));
