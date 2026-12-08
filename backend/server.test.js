@@ -12,7 +12,11 @@ let baseUrl;
 async function request(path, options = {}) {
   const response = await fetch(`${baseUrl}${path}`, {
     ...options,
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    headers: {
+  "Content-Type": "application/json",
+  "X-PlaceBack-Request": "1",
+  ...(options.headers || {})
+},
   });
   const body = response.status === 204 ? null : await response.json();
   return { response, body };

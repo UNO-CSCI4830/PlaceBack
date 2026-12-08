@@ -3,19 +3,80 @@ const path = require("path");
 const fs = require("fs");
 const crypto = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
+const { createAuthRouter } = require("./authRoutes");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 const USER_ID = 1;
 
-app.use(express.json({ limit: "2mb" }));
+const ALLOWED_ORIGINS = new Set(
+  (
+    process.env.ALLOWED_ORIGINS ||
+    (
+      process.env.NODE_ENV === "production"
+        ? ""
+        : "http://localhost:5173,http://127.0.0.1:5173"
+    )
+  )
+    .split(",")
+    .map(origin => origin.trim())
+    .filter(Boolean)
+);
+
+
+// Restrict cross-origin requests to trusted frontends.
 app.use((req, res, next) => {
-  res.header("Access-Control-Allow-Origin", "*");
-  res.header("Access-Control-Allow-Headers", "Content-Type");
-  res.header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
-  if (req.method === "OPTIONS") return res.sendStatus(204);
+  const origin = req.get("Origin");
+
+  res.vary("Origin");
+
+  if (origin) {
+    if (!ALLOWED_ORIGINS.has(origin)) {
+      return res.status(403).json({
+        error: "Request origin is not allowed."
+      });
+    }
+
+    res.header("Access-Control-Allow-Origin", origin);
+    res.header("Access-Control-Allow-Credentials", "true");
+  }
+
+  res.header(
+    "Access-Control-Allow-Headers",
+    "Content-Type, X-PlaceBack-Request"
+  );
+
+  res.header(
+    "Access-Control-Allow-Methods",
+    "GET, POST, PATCH, DELETE, OPTIONS"
+  );
+
+  if (req.method === "OPTIONS") {
+    return res.sendStatus(204);
+  }
+
   next();
 });
+
+// Protect state-changing browser requests against CSRF.
+app.use((req, res, next) => {
+  const safeMethods = ["GET", "HEAD", "OPTIONS"];
+
+  if (safeMethods.includes(req.method)) {
+    return next();
+  }
+
+  if (req.get("X-PlaceBack-Request") !== "1") {
+    return res.status(403).json({
+      error: "Required request header is missing."
+    });
+  }
+
+  next();
+});
+
+app.use(express.json({ limit: "2mb" }));
+
 
 
 const dataDir = path.join(__dirname, "data");
@@ -117,6 +178,9 @@ if (objectCount.count === 0) {
   seed.run(USER_ID, "Spare Keys", "Desk drawer", "Backup keys for the house.", "Keys", "🔑", now);
   seed.run(USER_ID, "PS5 Controller", "TV stand", "Kept here when I'm not using it.", "Electronics", "🎮", now);
 }
+
+// Register authentication endpoints.
+app.use("/api", createAuthRouter(db));
 
 function parseReminderDate(value) {
   if (!value) return null;
