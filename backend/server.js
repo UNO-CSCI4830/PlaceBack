@@ -548,7 +548,10 @@ app.post("/api/reminders/read-all", (req, res) => {
 app.get("/api/health", (req, res) => res.json({ ok: true }));
 
 if (require.main === module) {
-  setInterval(markDueReminders, 30 * 1000);
+  setInterval(() => {
+    const users = db.prepare("SELECT id FROM users").all();
+    users.forEach(({ id }) => markDueReminders(id));
+  }, 30 * 1000);
   app.listen(PORT, () => {
     console.log(`PlaceBack backend running at http://localhost:${PORT}`);
   });
