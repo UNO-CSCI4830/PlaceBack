@@ -24,3 +24,28 @@ export function showHome(setView, setSelectedObject, setEditingId) {
   setSelectedObject(null)
   setEditingId(null)
 }
+
+export function getViewFromHash(hash) {
+  switch (hash) {
+    case '#locations':
+      return 'locations'
+    case '#reminders':
+      return 'reminders'
+    case '#dashboard':
+    default:
+      return 'home'
+  }
+}
+
+export function getHashFromView(view) {
+  switch (view) {
+    case 'home':
+      return '#dashboard'
+    case 'locations':
+      return '#locations'
+    case 'reminders':
+      return '#reminders'
+    default:
+      return null
+  }
+}
