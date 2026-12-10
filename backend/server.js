@@ -1,6 +1,7 @@
 const express = require("express");
 const path = require("path");
 const fs = require("fs");
+const os = require("node:os");
 const crypto = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
 const { createAuthRouter } = require("./authRoutes");
@@ -9,6 +10,14 @@ const { createRequireAuth } = require("./authMiddleware");
 const app = express();
 const PORT = process.env.PORT || 3000;
 const LEGACY_USER_ID = 1;
+
+const ALLOWED_IMAGE_TYPES = {
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/webp": ".webp",
+  "image/gif": ".gif"
+};
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 
 const ALLOWED_ORIGINS = new Set(
   (
@@ -25,7 +34,6 @@ const ALLOWED_ORIGINS = new Set(
 );
 
 
-// Restrict cross-origin requests to trusted frontends.
 app.use((req, res, next) => {
   const origin = req.get("Origin");
 
@@ -59,7 +67,7 @@ app.use((req, res, next) => {
   next();
 });
 
-// Protect state-changing browser requests against CSRF.
+
 app.use((req, res, next) => {
   const safeMethods = ["GET", "HEAD", "OPTIONS"];
 
@@ -76,16 +84,21 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use(express.json({ limit: "2mb" }));
-
-
+app.use(express.json({ limit: "6mb" }));
 
 const dataDir = path.join(__dirname, "data");
 const isTest = process.env.NODE_ENV === "test";
+const uploadsDir = isTest
+  ? fs.mkdtempSync(path.join(os.tmpdir(), "placeback-uploads-"))
+  : path.join(__dirname, "uploads");
+
+fs.mkdirSync(uploadsDir, { recursive: true });
 
 if (!isTest) {
   fs.mkdirSync(dataDir, { recursive: true });
 }
+
+app.use("/uploads", express.static(uploadsDir));
 
 const db = new DatabaseSync(
   isTest ? ":memory:" : path.join(dataDir, "placeback.sqlite")
@@ -117,6 +130,7 @@ db.exec(`
     notes TEXT,
     category TEXT,
     emoji TEXT,
+    image_path TEXT,
     created_at TEXT NOT NULL,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
@@ -137,7 +151,7 @@ db.exec(`
   );
 `);
 
-// Add authentication columns to existing databases.
+
 const userColumns = db.prepare("PRAGMA table_info(users)").all();
 const existingColumns = new Set(userColumns.map(column => column.name));
 
@@ -154,7 +168,15 @@ for (const [column, type] of Object.entries(authColumns)) {
   }
 }
 
-// Prevent duplicate email addresses and improve session lookups.
+
+const objectColumns = db.prepare("PRAGMA table_info(objects)").all();
+const existingObjectColumns = new Set(objectColumns.map(column => column.name));
+
+if (!existingObjectColumns.has("image_path")) {
+  db.exec("ALTER TABLE objects ADD COLUMN image_path TEXT");
+}
+
+
 db.exec(`
   CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email
     ON users(email COLLATE NOCASE);
@@ -180,14 +202,63 @@ if (objectCount.count === 0) {
   seed.run(LEGACY_USER_ID, "PS5 Controller", "TV stand", "Kept here when I'm not using it.", "Electronics", "🎮", now);
 }
 
-// Register authentication endpoints.
+
 app.use("/api", createAuthRouter(db));
 
-// Require authentication for object and reminder endpoints.
+
 const requireAuth = createRequireAuth(db);
 
 app.use("/api/objects", requireAuth);
 app.use("/api/reminders", requireAuth);
+
+function saveImageDataUrl(imageData) {
+  if (typeof imageData !== "string") {
+    return { error: "Invalid image payload." };
+  }
+
+  const match = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(
+    imageData.trim()
+  );
+
+  if (!match) {
+    return { error: "Unsupported or malformed image format." };
+  }
+
+  const [, mimeType, base64Payload] = match;
+  const ext = ALLOWED_IMAGE_TYPES[mimeType];
+  const buffer = Buffer.from(base64Payload, "base64");
+
+  if (!buffer.length || buffer.length > MAX_IMAGE_BYTES) {
+    return { error: "Image must be between 1 byte and 4 MB." };
+  }
+
+  const filename = `${crypto.randomUUID()}${ext}`;
+  const fullPath = path.join(uploadsDir, filename);
+  fs.writeFileSync(fullPath, buffer);
+
+  return { imagePath: `/uploads/${filename}` };
+}
+
+function deleteUploadedFile(imagePath) {
+  if (typeof imagePath !== "string" || !imagePath.startsWith("/uploads/")) {
+    return;
+  }
+
+  const safeName = path.basename(imagePath);
+  const fullPath = path.join(uploadsDir, safeName);
+
+  if (!fullPath.startsWith(path.resolve(uploadsDir) + path.sep)) {
+    return;
+  }
+
+  try {
+    fs.unlinkSync(fullPath);
+  } catch (err) {
+    if (err.code !== "ENOENT") {
+      throw err;
+    }
+  }
+}
 
 function parseReminderDate(value) {
   if (!value) return null;
@@ -195,9 +266,19 @@ function parseReminderDate(value) {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-
 function markDueReminders(userId) {
   const now = new Date().toISOString();
+
+  if (userId === undefined || userId === null) {
+    db.prepare(`UPDATE reminders
+      SET triggered_at = ?,
+          is_read = CASE WHEN is_read = 0 THEN 0 ELSE is_read END
+      WHERE completed = 0
+        AND triggered_at IS NULL
+        AND due_at <= ?`)
+      .run(now, now);
+    return;
+  }
 
   db.prepare(`UPDATE reminders
     SET triggered_at = ?,
@@ -245,7 +326,8 @@ app.post("/api/objects", (req, res) => {
     location,
     notes = "",
     category = "General",
-    emoji = "📦"
+    emoji = "📦",
+    image_data
   } = req.body || {};
 
   if (
@@ -261,12 +343,22 @@ app.post("/api/objects", (req, res) => {
       error: "Valid object name and location are required."
     });
   }
+
+  let imagePath = null;
+  if (image_data !== undefined && image_data !== null && image_data !== "") {
+    const saved = saveImageDataUrl(image_data);
+    if (saved.error) {
+      return res.status(400).json({ error: saved.error });
+    }
+    imagePath = saved.imagePath;
+  }
+
   const now = new Date().toISOString();
 
   const result = db.prepare(`
     INSERT INTO objects
-      (user_id, name, location, notes, category, emoji, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+      (user_id, name, location, notes, category, emoji, image_path, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     req.user.id,
     name.trim(),
@@ -274,6 +366,7 @@ app.post("/api/objects", (req, res) => {
     notes.trim(),
     category.trim(),
     emoji,
+    imagePath,
     now
   );
 
@@ -285,7 +378,7 @@ app.post("/api/objects", (req, res) => {
   res.status(201).json(object);
 });
 
-// Update an object belonging to the authenticated user.
+
 app.patch("/api/objects/:id", (req, res) => {
   const userId = req.user.id;
   const id = Number(req.params.id);
@@ -309,7 +402,9 @@ app.patch("/api/objects/:id", (req, res) => {
     location = existing.location,
     notes = existing.notes ?? "",
     category = existing.category ?? "General",
-    emoji = existing.emoji ?? "📦"
+    emoji = existing.emoji ?? "📦",
+    image_data,
+    remove_image = false
   } = req.body || {};
 
   if (
@@ -326,10 +421,29 @@ app.patch("/api/objects/:id", (req, res) => {
     });
   }
 
+  let nextImagePath = existing.image_path ?? null;
+  let oldImageToDelete = null;
+
+  if (image_data !== undefined && image_data !== null && image_data !== "") {
+    const saved = saveImageDataUrl(image_data);
+    if (saved.error) {
+      return res.status(400).json({ error: saved.error });
+    }
+    if (existing.image_path) {
+      oldImageToDelete = existing.image_path;
+    }
+    nextImagePath = saved.imagePath;
+  } else if (remove_image) {
+    if (existing.image_path) {
+      oldImageToDelete = existing.image_path;
+    }
+    nextImagePath = null;
+  }
+
   db.prepare(`
     UPDATE objects
     SET name = ?, location = ?, notes = ?,
-        category = ?, emoji = ?
+        category = ?, emoji = ?, image_path = ?
     WHERE id = ? AND user_id = ?
   `).run(
     name.trim(),
@@ -337,14 +451,19 @@ app.patch("/api/objects/:id", (req, res) => {
     notes.trim(),
     category.trim(),
     emoji,
+    nextImagePath,
     id,
     userId
   );
 
+  if (oldImageToDelete) {
+    deleteUploadedFile(oldImageToDelete);
+  }
+
   return res.json(getObject(id, userId));
 });
 
-// Delete an object belonging to the authenticated user.
+
 app.delete("/api/objects/:id", (req, res) => {
   const userId = req.user.id;
   const id = Number(req.params.id);
@@ -355,15 +474,20 @@ app.delete("/api/objects/:id", (req, res) => {
     });
   }
 
-  const result = db.prepare(`
+  const existing = getObject(id, userId);
+  if (!existing) {
+    return res.status(404).json({
+      error: "Saved object not found."
+    });
+  }
+
+  db.prepare(`
     DELETE FROM objects
     WHERE id = ? AND user_id = ?
   `).run(id, userId);
 
-  if (result.changes === 0) {
-    return res.status(404).json({
-      error: "Saved object not found."
-    });
+  if (existing.image_path) {
+    deleteUploadedFile(existing.image_path);
   }
 
   return res.status(204).send();

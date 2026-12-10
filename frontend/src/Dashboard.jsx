@@ -21,6 +21,8 @@ import {
 } from './reminderUtils.js'
 
 const categories = ['Electronics', 'Household', 'Documents', 'Clothing', 'Other']
+const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024
 
 function formatDate(dateString) {
   return new Intl.DateTimeFormat(undefined, {
@@ -32,6 +34,14 @@ function formatDate(dateString) {
 function toLocalInputValue(date) {
   const offset = date.getTimezoneOffset() * 60 * 1000
   return new Date(date.getTime() - offset).toISOString().slice(0, 16)
+}
+
+function ObjectVisual({ item, className = 'object-photo' }) {
+  if (item?.image_path) {
+    return <img src={item.image_path} alt={item.name} className={className} />
+  }
+
+  return item?.emoji || '📦'
 }
 
 function Dashboard({
@@ -60,8 +70,8 @@ function Dashboard({
   const [reminderTarget, setReminderTarget] = useState(null)
   const [editingReminder, setEditingReminder] = useState(null)
   const [reminderForm, setReminderForm] = useState({
-  dueAt: '',
-  message: '',
+    dueAt: '',
+    message: '',
   })
 
   const [form, setForm] = useState({
@@ -70,41 +80,44 @@ function Dashboard({
     notes: '',
     category: 'Other',
     emoji: '📦',
+    imageData: '',
+    imagePreview: '',
+    removeImage: false,
   })
 
-useEffect(() => {
-  const controller = new AbortController()
-  requestController.current = controller
+  useEffect(() => {
+    const controller = new AbortController()
+    requestController.current = controller
 
-  return () => {
-    controller.abort()
-  }
-}, [])
+    return () => {
+      controller.abort()
+    }
+  }, [])
 
-const api = useCallback(async (path, options = {}) => {
-  const controller = requestController.current
+  const api = useCallback(async (path, options = {}) => {
+    const controller = requestController.current
 
-  if (!controller || controller.signal.aborted) {
-    throw new DOMException('Request cancelled.', 'AbortError')
-  }
-
-  try {
-    return await requestApi(path, {
-      ...options,
-      signal: controller.signal,
-    })
-  } catch (err) {
-    if (!controller.signal.aborted && err.status === 401) {
-      onSessionExpired()
+    if (!controller || controller.signal.aborted) {
+      throw new DOMException('Request cancelled.', 'AbortError')
     }
 
-    throw err
-  }
-}, [onSessionExpired])
+    try {
+      return await requestApi(path, {
+        ...options,
+        signal: controller.signal,
+      })
+    } catch (err) {
+      if (!controller.signal.aborted && err.status === 401) {
+        onSessionExpired()
+      }
 
-useEffect(() => {
-  const controller = new AbortController()
-  let active = true
+      throw err
+    }
+  }, [onSessionExpired])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    let active = true
 
     async function loadObjects() {
       try {
@@ -141,85 +154,84 @@ useEffect(() => {
     }
   }, [onSessionExpired])
 
+  const loadReminders = useCallback(async () => {
+    const controller = requestController.current
 
-const loadReminders = useCallback(async () => {
-  const controller = requestController.current
+    if (!controller || controller.signal.aborted) return
 
-  if (!controller || controller.signal.aborted) return
+    const requestId = ++reminderRequestId.current
 
-  const requestId = ++reminderRequestId.current
+    try {
+      const reminderRows = await api('/api/reminders')
 
-  try {
-    const reminderRows = await api('/api/reminders')
-
-    if (
-      controller.signal.aborted ||
-      requestId !== reminderRequestId.current
-    ) {
-      return
-    }
-
-    setReminders(reminderRows)
-    setError('')
-  } catch (err) {
-    if (
-      controller.signal.aborted ||
-      requestId !== reminderRequestId.current ||
-      err.name === 'AbortError' ||
-      err.status === 401
-    ) {
-      return
-    }
-
-    setError(
-      `Could not connect to the reminder service: ${err.message}`
-    )
-  }
-}, [api])
-
-useEffect(() => {
-  const refreshReminders = () => {
-    setCurrentTime(Date.now())
-    void loadReminders()
-  }
-
-  const initialTimer = window.setTimeout(refreshReminders, 0)
-  const timer = window.setInterval(refreshReminders, 15000)
-
-  return () => {
-    window.clearTimeout(initialTimer)
-    window.clearInterval(timer)
-  }
-}, [loadReminders])
-
-useEffect(() => {
-  if (
-    !('Notification' in window) ||
-    Notification.permission !== 'granted'
-  ) {
-    return
-  }
-
-  reminders.forEach((reminder) => {
-    if (
-      reminder.triggered_at &&
-      !reminder.completed &&
-      !reminder.is_read &&
-      !notifiedReminders.current.has(reminder.id)
-    ) {
-      try {
-        new Notification('PlaceBack reminder', {
-          body: 'You have a reminder waiting in PlaceBack.',
-        })
-
-        notifiedReminders.current.add(reminder.id)
-      } catch {
-        // In-app reminders remain available if desktop
-        // notifications are unsupported or unavailable.
+      if (
+        controller.signal.aborted ||
+        requestId !== reminderRequestId.current
+      ) {
+        return
       }
+
+      setReminders(reminderRows)
+      setError('')
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        requestId !== reminderRequestId.current ||
+        err.name === 'AbortError' ||
+        err.status === 401
+      ) {
+        return
+      }
+
+      setError(
+        `Could not connect to the reminder service: ${err.message}`
+      )
     }
-  })
-}, [reminders])
+  }, [api])
+
+  useEffect(() => {
+    const refreshReminders = () => {
+      setCurrentTime(Date.now())
+      void loadReminders()
+    }
+
+    const initialTimer = window.setTimeout(refreshReminders, 0)
+    const timer = window.setInterval(refreshReminders, 15000)
+
+    return () => {
+      window.clearTimeout(initialTimer)
+      window.clearInterval(timer)
+    }
+  }, [loadReminders])
+
+  useEffect(() => {
+    if (
+      !('Notification' in window) ||
+      Notification.permission !== 'granted'
+    ) {
+      return
+    }
+
+    reminders.forEach((reminder) => {
+      if (
+        reminder.triggered_at &&
+        !reminder.completed &&
+        !reminder.is_read &&
+        !notifiedReminders.current.has(reminder.id)
+      ) {
+        try {
+          new Notification('PlaceBack reminder', {
+            body: 'You have a reminder waiting in PlaceBack.',
+          })
+
+          notifiedReminders.current.add(reminder.id)
+        } catch {
+          // In-app reminders remain available if desktop
+          // notifications are unsupported or unavailable.
+        }
+      }
+    })
+  }, [reminders])
 
   useEffect(() => {
     if (!('Notification' in window) || Notification.permission !== 'default') return
@@ -235,7 +247,6 @@ useEffect(() => {
   const unreadCount = reminders.filter((reminder) =>
     reminder.triggered_at && !reminder.completed && !reminder.is_read
   ).length
-
 
   const upcomingReminders = reminders
     .filter((reminder) =>
@@ -278,6 +289,9 @@ useEffect(() => {
       notes: '',
       category: 'Other',
       emoji: '📦',
+      imageData: '',
+      imagePreview: '',
+      removeImage: false,
     })
     setNotice('')
     setObjectsError('')
@@ -293,6 +307,9 @@ useEffect(() => {
       notes: item.notes,
       category: item.category,
       emoji: item.emoji || '📦',
+      imageData: '',
+      imagePreview: item.image_path || '',
+      removeImage: false,
     })
     setNotice('')
     setObjectsError('')
@@ -304,6 +321,44 @@ useEffect(() => {
     setForm((current) => ({ ...current, [name]: value }))
   }
 
+  function handleImageChange(event) {
+    const file = event.target.files?.[0]
+    if (!file) return
+
+    if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+      setNotice('Please choose a PNG, JPEG, WebP, or GIF image.')
+      event.target.value = ''
+      return
+    }
+
+    if (file.size > MAX_IMAGE_BYTES) {
+      setNotice('Image must be 4 MB or smaller.')
+      event.target.value = ''
+      return
+    }
+
+    const reader = new FileReader()
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : ''
+      setForm((current) => ({
+        ...current,
+        imageData: result,
+        imagePreview: result,
+        removeImage: false,
+      }))
+      setNotice('')
+    }
+    reader.readAsDataURL(file)
+  }
+
+  function handleRemoveImage() {
+    setForm((current) => ({
+      ...current,
+      imageData: '',
+      imagePreview: '',
+      removeImage: true,
+    }))
+  }
 
   async function saveObject(event) {
     event.preventDefault()
@@ -316,6 +371,8 @@ useEffect(() => {
       notes: form.notes.trim(),
       category: form.category,
       emoji: form.emoji,
+      ...(form.imageData ? { image_data: form.imageData } : {}),
+      ...(editingId !== null && form.removeImage ? { remove_image: true } : {}),
     }
 
     if (!cleanObject.name || !cleanObject.location) {
@@ -365,7 +422,6 @@ useEffect(() => {
     }
   }
 
-
   async function deleteObject(id) {
     if (savingObject || objectsLoading) return
 
@@ -402,24 +458,23 @@ useEffect(() => {
     }
   }
 
+  function openReminder(object, now) {
+    setEditingReminder(null)
+    setReminderTarget(object)
+    setReminderForm({
+      dueAt: toLocalInputValue(new Date(now + 60 * 60 * 1000)),
+      message: '',
+    })
+  }
 
-function openReminder(object, now) {
-  setEditingReminder(null)
-  setReminderTarget(object)
-  setReminderForm({
-    dueAt: toLocalInputValue(new Date(now + 60 * 60 * 1000)),
-    message: '',
-  })
-}
-
-function openReminderEditor(reminder) {
-  setEditingReminder(reminder)
-  setReminderTarget(reminder.object)
-  setReminderForm({
-    dueAt: toLocalInputValue(new Date(reminder.due_at)),
-    message: reminder.message || '',
-  })
-}
+  function openReminderEditor(reminder) {
+    setEditingReminder(reminder)
+    setReminderTarget(reminder.object)
+    setReminderForm({
+      dueAt: toLocalInputValue(new Date(reminder.due_at)),
+      message: reminder.message || '',
+    })
+  }
 
   async function saveReminder(event) {
     return saveReminderUtil({
@@ -465,50 +520,50 @@ function openReminderEditor(reminder) {
     })
   }
 
-async function readAllReminders() {
-  try {
-    await api('/api/reminders/read-all', {
-      method: 'POST',
-    })
+  async function readAllReminders() {
+    try {
+      await api('/api/reminders/read-all', {
+        method: 'POST',
+      })
 
-    setError('')
-    await loadReminders()
-  } catch (err) {
-    if (err.status !== 401 && err.name !== 'AbortError') {
-      setError(
-        `Could not mark reminders as read: ${err.message}`
-      )
+      setError('')
+      await loadReminders()
+    } catch (err) {
+      if (err.status !== 401 && err.name !== 'AbortError') {
+        setError(
+          `Could not mark reminders as read: ${err.message}`
+        )
+      }
     }
   }
-}
 
-const setView = useCallback((nextView) => {
-  const hash = getHashFromView(nextView)
+  const setView = useCallback((nextView) => {
+    const hash = getHashFromView(nextView)
 
-  if (hash && window.location.hash !== hash) {
-    window.history.pushState(null, '', hash)
-  }
+    if (hash && window.location.hash !== hash) {
+      window.history.pushState(null, '', hash)
+    }
 
-  setViewState(nextView)
-}, [])
+    setViewState(nextView)
+  }, [])
 
-useEffect(() => {
-  function syncViewFromUrl() {
-    setViewState(getViewFromHash(window.location.hash))
-    setSelectedObject(null)
-    setEditingId(null)
-    setReminderTarget(null)
-    setEditingReminder(null)
-  }
+  useEffect(() => {
+    function syncViewFromUrl() {
+      setViewState(getViewFromHash(window.location.hash))
+      setSelectedObject(null)
+      setEditingId(null)
+      setReminderTarget(null)
+      setEditingReminder(null)
+    }
 
-  window.addEventListener('popstate', syncViewFromUrl)
-  window.addEventListener('hashchange', syncViewFromUrl)
+    window.addEventListener('popstate', syncViewFromUrl)
+    window.addEventListener('hashchange', syncViewFromUrl)
 
-  return () => {
-    window.removeEventListener('popstate', syncViewFromUrl)
-    window.removeEventListener('hashchange', syncViewFromUrl)
-  }
-}, [])
+    return () => {
+      window.removeEventListener('popstate', syncViewFromUrl)
+      window.removeEventListener('hashchange', syncViewFromUrl)
+    }
+  }, [])
 
   const handleShowHome = () => {
     showHome(setView, setSelectedObject, setEditingId)
@@ -589,28 +644,28 @@ useEffect(() => {
         </header>
 
         <main className="page-content">
-        {sessionError && (
-          <div className="notice notice-error" role="alert">
-            <span>{sessionError}</span>
-          </div>
-        )}
-        {objectsLoading && (
-          <div className="notice" role="status">
-            <span>Loading your saved objects...</span>
-          </div>
-        )}
+          {sessionError && (
+            <div className="notice notice-error" role="alert">
+              <span>{sessionError}</span>
+            </div>
+          )}
+          {objectsLoading && (
+            <div className="notice" role="status">
+              <span>Loading your saved objects...</span>
+            </div>
+          )}
 
-        {objectsError && (
-          <div className="notice notice-error" role="alert">
-            <span>{objectsError}</span>
-            <button
-              onClick={() => setObjectsError('')}
-              aria-label="Dismiss object error"
-            >
-              ×
-            </button>
-          </div>
-        )}
+          {objectsError && (
+            <div className="notice notice-error" role="alert">
+              <span>{objectsError}</span>
+              <button
+                onClick={() => setObjectsError('')}
+                aria-label="Dismiss object error"
+              >
+                ×
+              </button>
+            </div>
+          )}
           {notice && (
             <div className="notice" role="status">
               <span>{notice}</span>
@@ -693,6 +748,33 @@ useEffect(() => {
                 </label>
 
                 <label className="field">
+                  Photo (optional, max 4 MB)
+                  <input
+                    type="file"
+                    name="image"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    onChange={handleImageChange}
+                  />
+                </label>
+
+                {form.imagePreview && (
+                  <div className="image-preview-box">
+                    <img
+                      src={form.imagePreview}
+                      alt="Selected object preview"
+                      className="image-preview-thumb"
+                    />
+                    <button
+                      type="button"
+                      className="button button-secondary"
+                      onClick={handleRemoveImage}
+                    >
+                      Remove photo
+                    </button>
+                  </div>
+                )}
+
+                <label className="field">
                   Choose an icon
                   <select name="emoji" value={form.emoji} onChange={updateForm}>
                     <option value="📦">📦 Box</option>
@@ -706,29 +788,28 @@ useEffect(() => {
                   </select>
                 </label>
 
+                <div className="form-actions">
+                  <button
+                    type="submit"
+                    className="button button-primary"
+                    disabled={savingObject || objectsLoading}
+                  >
+                    {savingObject
+                      ? 'Saving...'
+                      : editingId !== null
+                        ? 'Save changes'
+                        : 'Save object'}
+                  </button>
 
-<div className="form-actions">
-  <button
-    type="submit"
-    className="button button-primary"
-    disabled={savingObject || objectsLoading}
-  >
-    {savingObject
-      ? 'Saving...'
-      : editingId !== null
-        ? 'Save changes'
-        : 'Save object'}
-                </button>
-
-                <button
-                  type="button"
-                  className="button button-secondary"
-                  onClick={handleShowHome}
-                  disabled={savingObject}
-                >
-                  Cancel
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    className="button button-secondary"
+                    onClick={handleShowHome}
+                    disabled={savingObject}
+                  >
+                    Cancel
+                  </button>
+                </div>
               </form>
             </>
           ) : view === 'details' && selectedObject ? (
@@ -742,7 +823,9 @@ useEffect(() => {
                 <button className="button button-secondary" onClick={handleShowHome}>← Back</button>
               </div>
               <section className="detail-card">
-                <div className="detail-illustration">{selectedObject.emoji || '📦'}</div>
+                <div className="detail-illustration">
+                  <ObjectVisual item={selectedObject} className="detail-photo" />
+                </div>
                 <div className="detail-content">
                   <span className="category-pill">{selectedObject.category}</span>
                   <h2>{selectedObject.name}</h2>
@@ -750,25 +833,25 @@ useEffect(() => {
                   <h3>Notes</h3>
                   <p>{selectedObject.notes || 'No notes have been added yet.'}</p>
 
-                <div className="form-actions">
-                  <button
-                    type="button"
-                    className="button button-secondary"
-                    onClick={() => openEditForm(selectedObject)}
-                    disabled={savingObject || objectsLoading}
-                  >
-                    Edit object
-                  </button>
+                  <div className="form-actions">
+                    <button
+                      type="button"
+                      className="button button-secondary"
+                      onClick={() => openEditForm(selectedObject)}
+                      disabled={savingObject || objectsLoading}
+                    >
+                      Edit object
+                    </button>
 
-                  <button
-                    type="button"
-                    className="button button-danger"
-                    onClick={() => deleteObject(selectedObject.id)}
-                    disabled={savingObject || objectsLoading}
-                  >
-                    {savingObject ? 'Deleting...' : 'Delete'}
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      className="button button-danger"
+                      onClick={() => deleteObject(selectedObject.id)}
+                      disabled={savingObject || objectsLoading}
+                    >
+                      {savingObject ? 'Deleting...' : 'Delete'}
+                    </button>
+                  </div>
                 </div>
               </section>
             </>
@@ -853,7 +936,9 @@ useEffect(() => {
                       setView('details')
                     }}
                   >
-                    <span className="note-icon">{item.emoji || '📦'}</span>
+                    <span className="note-icon">
+                      <ObjectVisual item={item} className="note-photo" />
+                    </span>
                     <span className="note-text">
                       <strong>{item.name}</strong>
                       <span>{item.notes}</span>
@@ -934,7 +1019,9 @@ useEffect(() => {
                         }}
                         aria-label={`View ${item.name}`}
                       >
-                        <span className="object-emoji">{item.emoji || '📦'}</span>
+                        <span className={item.image_path ? 'object-art-media' : 'object-emoji'}>
+                          <ObjectVisual item={item} className="object-photo" />
+                        </span>
                         <span className="category-pill">{item.category}</span>
                       </button>
                       <div className="object-info">
@@ -1040,7 +1127,19 @@ function ReminderRow({ reminder, upcoming = false, onEdit, onDelete, onComplete,
 
   return (
     <article className={`reminder-row ${unread ? 'reminder-unread' : ''}`} onClick={() => unread && onRead(reminder)}>
-      <div className="reminder-icon">{reminder.completed ? '✓' : reminder.object?.emoji || '◷'}</div>
+      <div className="reminder-icon">
+        {reminder.completed ? (
+          '✓'
+        ) : reminder.object?.image_path ? (
+          <img
+            src={reminder.object.image_path}
+            alt={reminder.object.name}
+            className="reminder-photo"
+          />
+        ) : (
+          reminder.object?.emoji || '◷'
+        )}
+      </div>
       <div className="reminder-details">
         <div className="reminder-title">
           <strong>{reminder.object?.name || 'Saved object'}</strong>
