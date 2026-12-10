@@ -1,3 +1,36 @@
+import { useEffect, useMemo, useState } from 'react'
+import './App.css'
+import { readSavedObjects, writeSavedObjects } from './utils/storage.js'
+import { getPageTitle, showHome } from './utils/navigation.js'
+import {
+  saveReminder as saveReminderUtil,
+  deleteReminder as deleteReminderUtil,
+  completeReminder as completeReminderUtil,
+  markReminderRead as markReminderReadUtil,
+} from './reminderUtils.js'
+import {
+  normalizeSearchQuery,
+  matchesSearch,
+  matchesCategory,
+  validateObject,
+} from './utils/validationSearch.js'
+
+
+const categories = ['Electronics', 'Household', 'Documents', 'Clothing', 'Other']
+
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000'
+
+function formatDate(dateString) {
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(new Date(dateString))
+}
+
+function toLocalInputValue(date) {
+  const offset = date.getTimezoneOffset() * 60 * 1000
+  return new Date(date.getTime() - offset).toISOString().slice(0, 16)
+}
 import { useCallback, useEffect, useState } from 'react'
 import AuthForm from './components/AuthForm.jsx'
 import Dashboard from './Dashboard.jsx'
