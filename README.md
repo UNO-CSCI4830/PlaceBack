@@ -1,21 +1,43 @@
 # PlaceBack
 
-PlaceBack is a memory system for physical objects. It helps users remember where they put their belongings and why they put them there.
+PlaceBack is a memory system for physical objects. It helps users remember where they put their belongings and why they put them there. Users can save object information, record locations and notes, upload images, search their belongings, and create reminders.
 
-**Project Status:** Sprint 1 frontend prototype  
+**Project Status:** Final project implementation  
 **Course:** CSCI 4830 – Introduction to Software Engineering
 
-## Current Features
+## Features
 
-The frontend currently supports:
+PlaceBack currently supports:
 
-- Viewing saved objects on the dashboard
-- Adding, editing, and deleting objects
-- Saving object names, locations, categories, and notes
-- Searching and filtering saved objects
-- Viewing object details and locations
-- Viewing notes associated with objects
-- Saving object information locally between browser refreshes
+- User registration and login with password security.
+- Secure user sessions and account-specific data access.
+- Adding, viewing, editing, and deleting objects.
+- Saving object names, locations, categories, and notes.
+- Uploading and displaying images associated with objects.
+- Searching objects by name, location, or notes.
+- Filtering saved objects by category.
+- Viewing object details and locations.
+- Creating, editing, completing, and deleting reminders.
+- In app and browser notifications for reminders.
+- Persistent object and reminder storage using SQLite.
+
+## Technologies Used
+
+**Frontend:**
+- JavaScript
+- React
+- Vite
+- CSS
+
+**Backend:**
+- Node.js
+- Express
+- SQLite
+- REST API
+
+**Testing:**
+- Vitest for frontend unit testing.
+- Node.js built-in test runner for backend testing.
 
 ## Prerequisites
 
@@ -24,9 +46,9 @@ Before running PlaceBack, install:
 - Git
 - Node.js (version 20.19+ or 22.12+)
 - npm (included with Node.js)
-- A modern web browser, such as Google Chrome or Microsoft Edge
+- A modern web browser, such as Google Chrome or Microsoft Edge.
 
-Verify that Git, Node.js, and npm are installed by running the following commands in a terminal:
+Verify that Git, Node.js, and npm are installed by running:
 
 `git --version`
 
@@ -34,7 +56,7 @@ Verify that Git, Node.js, and npm are installed by running the following command
 
 `npm --version`
 
-## Running the Frontend
+## Installation and Setup
 
 **Step 1: Clone the repository**
 
@@ -42,86 +64,161 @@ Open PowerShell or another terminal and enter:
 
 `git clone https://github.com/UNO-CSCI4830/PlaceBack.git`
 
-**Step 2: Navigate to the frontend**
+**Step 2: Navigate to the project directory**
 
-`cd PlaceBack/frontend`
+`cd PlaceBack`
 
-**Step 3: Install dependencies**
+## Running the Backend
+
+The backend uses Node.js and Express to handle authentication, object information, reminders, and database operations.
+
+**Step 1: Open a terminal in the backend directory**
+
+`cd backend`
+
+**Step 2: Install dependencies**
 
 `npm ci`
 
-This installs the packages needed to run the frontend.
+**Step 3: Start the backend server**
 
-**Step 4: Start the development server**
+`node server.js`
+
+The backend will display its local address in the terminal when it starts successfully.
+
+Keep this terminal running while using the application.
+
+## Running the Frontend
+
+Open a second terminal while keeping the backend running.
+
+**Step 1: Navigate to the frontend directory**
+
+From the project root, enter:
+
+`cd frontend`
+
+**Step 2: Install dependencies**
+
+`npm ci`
+
+**Step 3: Start the development server**
 
 `npm run dev`
 
-**Step 5: Open the application**
+**Step 4: Open the application**
 
 Open the local URL displayed in the terminal, usually:
 
 `http://localhost:5173/`
 
-Keep the terminal running while using the application. Press Ctrl+C to stop the development server.
+The frontend communicates with the backend API, so both servers must be running when using the application.
 
-## Running the Backend (Optional)
+Press Ctrl+C in each terminal to stop the respective server.
 
-The backend currently uses Node.js and Express.
+## Using PlaceBack
 
-Open a separate terminal and navigate to the repository's backend directory.
+**Creating an Account and Logging In**
 
-Run:
+Users must register for an account or log in before accessing the application. Each account has access to its own saved objects and reminders.
+
+**Managing Objects**
+
+From the dashboard, users can add objects by entering a name, location, category, and optional notes. Users can also upload an image to help identify an object.
+
+Saved objects can be viewed, searched, edited, and deleted.
+
+**Locations and Search**
+
+Users can browse their saved belongings and search by object name, location, or notes. Objects can also be filtered by category.
+
+**Reminders**
+
+Users can create reminders for saved objects, manage existing reminders, mark them as completed, and receive notifications when reminders are due.
+
+## Image Uploads
+
+PlaceBack supports image uploads for saved objects.
+
+Supported image formats include:
+- PNG
+- JPEG
+- WebP
+- GIF
+
+Image uploads have a maximum file size of 4 MB. Uploaded images are stored by the backend and associated with their respective objects.
+
+## Database and Data Storage
+
+PlaceBack uses SQLite for persistent database storage. User accounts, objects, and reminders are stored through the backend.
+
+Uploaded object images are stored separately in the backend uploads directory.
+
+The database and uploaded files are maintained locally when running the application in the development environment.
+
+## Testing
+
+**Frontend Testing**
+
+The frontend uses Vitest for automated unit testing.
+
+Navigate to the frontend directory and install dependencies if you have not already done so:
 
 `npm ci`
 
-Then start the server:
+Run the tests using:
 
-`node server.js`
+`npm run test:run`
 
-The backend runs at:
+To run tests in watch mode:
 
-`http://localhost:3000/`
+`npm run test`
 
-Opening this address should display:
+To generate a coverage report:
 
-"PlaceBack backend is running!"
+`npm run test:coverage`
 
-The backend is not yet connected to the frontend, so running it is not required for the Sprint 1 frontend demonstration.
+Frontend tests cover areas including:
+- Search and object management.
+- Forms and input handling.
+- Storage and navigation.
+- Reminder functionality.
 
-## Frontend Testing
+**Backend Testing**
 
-After launching PlaceBack, users can verify the application's main features by:
+The backend uses Node.js's built-in test runner.
 
-1. Opening the dashboard and confirming that the starter objects appear.
-2. Creating a new object with a name and location.
-3. Editing the object's information and saving the changes.
-4. Searching for saved objects and testing an unsuccessful search.
-5. Navigating between Dashboard, Locations, and Notes & Reminders.
-6. Testing object deletion and its confirmation dialog.
-7. Refreshing the browser to verify that saved changes persist.
+Navigate to the backend directory and run:
 
-## Known Limitations
+`node --test`
 
-PlaceBack is still under development, and some planned features are not yet implemented.
-
-- **Authentication:** User registration and login are not yet available.
-- **Database:** Saved objects currently use browser local storage instead of a connected database. They are not synchronized between devices or browsers.
-- **Reminders:** Users can view saved notes, but scheduled notifications are not implemented.
-- **Images:** Users can select emoji icons, but uploading images of physical objects is not supported yet.
-- **Backend integration:** The frontend is not yet connected to the backend API.
+Backend tests cover server functionality, authentication, authorization, and session management.
 
 ## Troubleshooting
 
 **Node.js or npm isn't recognized:** Verify that Node.js is installed. Close and reopen the terminal after installation.
 
-**The frontend won't start:** Make sure the terminal is inside the `frontend` directory. Run `npm ci` before `npm run dev`.
+**The frontend won't start:** Make sure the terminal is inside the frontend directory. Run `npm ci` before `npm run dev`.
+
+**The backend won't start:** Make sure the terminal is inside the backend directory, dependencies are installed, and the backend server is running.
+
+**Connection unavailable or session verification errors:** Verify that the backend server is running before refreshing the frontend.
 
 **Port 5173 is unavailable:** Check the terminal for the actual local URL. Vite may select another available port.
 
-**Saved objects are missing:** Objects currently use browser local storage. Changing browsers or clearing site data may cause saved information to be unavailable.
+**Images are not displaying:** Verify that the backend is running and that uploaded image files are available in the backend uploads directory.
 
-## Project Development
+**Account or login problems:** Make sure you have registered an account and are using the correct login credentials.
 
-PlaceBack is being developed as a team project for CSCI 4830: Introduction to Software Engineering.
+## Known Limitations
 
-Development tasks, known issues, and sprint progress are documented in the project's GitHub repository.
+- The application is designed for local development and has not been deployed publicly.
+- SQLite and uploaded images are stored locally in the development environment.
+- Mobile and browser compatibility may require additional testing.
+- Some performance and response time requirements still require formal verification.
+
+- **Software Requirements Specification:** PlaceBack_SRS.docx
+- **Project Issues:** https://github.com/UNO-CSCI4830/PlaceBack/issues
+- **Pull Requests:** https://github.com/UNO-CSCI4830/PlaceBack/pulls
+- **Project Wiki:** https://github.com/UNO-CSCI4830/PlaceBack/wiki
+- **Repository:** https://github.com/UNO-CSCI4830/PlaceBack
