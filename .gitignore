@@ -23,5 +23,11 @@ dist-ssr
 *.sln
 *.sw?
 
-#Titest coverage reports
+# Vitest coverage reports
 coverage/
+
+# Local SQLite database and associated runtime files
+/backend/data/*.sqlite
+/backend/data/*.sqlite-journal
+/backend/data/*.sqlite-wal
+/backend/data/*.sqlite-shm
